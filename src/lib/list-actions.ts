@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -8,6 +9,7 @@ import { items, lists } from "@/db/schema";
 import { requireUser, getMembership } from "@/lib/session";
 import { requireOwnedList, requireOwnedItem } from "@/lib/lists";
 import { deleteOwnedBlob } from "@/lib/blob";
+import { notifyBuyersOfRemovedGift } from "@/lib/gift-removal";
 
 /* ----------------------------- validation ----------------------------- */
 
@@ -231,8 +233,17 @@ export async function deleteItemAction(
   const user = await requireUser();
   const owned = await requireOwnedItem(user.id, itemId);
   if (!owned) return { ok: false, error: "Not found." };
-  await db.delete(items).where(eq(items.id, itemId));
-  await deleteOwnedBlob(owned.item.imageUrl, user.id);
+  const [deleted] = await db.delete(items)
+    .where(and(eq(items.id, itemId), eq(items.listId, owned.list.id)))
+    .returning({ id: items.id, title: items.title, imageUrl: items.imageUrl });
+  if (deleted) {
+    // The claim trigger records the exact state at deletion, in the same
+    // transaction. Never send email or return buyer data in the owner's request.
+    if (owned.list.kind === "wishlist") {
+      after(() => notifyBuyersOfRemovedGift(deleted.id, user.id, deleted.title));
+    }
+    await deleteOwnedBlob(deleted.imageUrl, user.id);
+  }
   return { ok: true };
 }
 

@@ -38,7 +38,10 @@ export function ItemCard({
   }
 
   function del() {
-    if (!confirm(`Delete "${item.title}"?`)) return;
+    const warning = mode === "option"
+      ? `Delete "${item.title}"?`
+      : `Someone may have already purchased "${item.title}" for you. Are you sure you want to delete it from your wishlist?`;
+    if (!confirm(warning)) return;
     run(() => deleteItemAction(item.id));
   }
 

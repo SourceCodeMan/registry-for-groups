@@ -6,6 +6,7 @@ type SendArgs = {
   subject: string;
   html: string;
   text: string;
+  idempotencyKey?: string;
 };
 
 /** Public origin with no trailing slash, or null if unset. */
@@ -20,7 +21,7 @@ export function publicAppUrl(): string | null {
  * (local dev), it logs to the console instead so flows are testable without an
  * account. Throws on a real send failure so callers don't report success.
  */
-export async function sendEmail({ to, subject, html, text }: SendArgs) {
+export async function sendEmail({ to, subject, html, text, idempotencyKey }: SendArgs) {
   const key = process.env.RESEND_API_KEY;
   const from =
     process.env.EMAIL_FROM ?? "Registry for Groups <onboarding@resend.dev>";
@@ -37,12 +38,13 @@ export async function sendEmail({ to, subject, html, text }: SendArgs) {
     headers: {
       authorization: `Bearer ${key}`,
       "content-type": "application/json",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
     body: JSON.stringify({ from, to, subject, html, text }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
+    const body = idempotencyKey ? "" : await res.text().catch(() => "");
     console.error("[email] Resend error", res.status, body);
     throw new Error(`Email send failed (${res.status})`);
   }
@@ -149,5 +151,19 @@ export function inviteEmail(groupName: string, url: string) {
       { url, label: "Accept invite" },
     ),
     text: `You're invited to join ${clean} on Registry for Groups (single-use, expires in 72h):\n${url}`,
+  };
+}
+
+
+export function removedPurchasedGiftEmail(itemTitle: string, recipientName: string) {
+  const title = itemTitle.replace(/\s+/g, " ").trim().slice(0, 200);
+  const recipient = normalize(recipientName);
+  const heading = "A gift you bought was removed from a wishlist";
+  const line = `${recipient} removed "${title}" from their wishlist after you marked it purchased.`;
+  const note = "This did not cancel your store order. You can still give the gift or check your order separately.";
+  return {
+    subject: heading,
+    html: shell(heading, `<p>${esc(line)}</p><p>${note}</p>`),
+    text: `${line}\n\n${note}`,
   };
 }
