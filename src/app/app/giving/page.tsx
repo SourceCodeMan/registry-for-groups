@@ -1,12 +1,16 @@
 import { ExternalLink } from "lucide-react";
 import { requireUser } from "@/lib/session";
 import { getMyClaims, type ClaimState } from "@/lib/claims";
+import { getMyRemovedPurchases } from "@/lib/gift-removal";
 import { formatPrice } from "@/lib/format";
 import { ClaimButtons } from "@/components/claim-buttons";
 
 export default async function GivingPage() {
   const me = await requireUser();
-  const myClaims = await getMyClaims(me.id);
+  const [myClaims, removed] = await Promise.all([
+    getMyClaims(me.id),
+    getMyRemovedPurchases(me.id),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -20,10 +24,28 @@ export default async function GivingPage() {
         </p>
       </div>
 
+      {removed.length > 0 && (
+        <section aria-labelledby="removed-gifts" className="flex flex-col gap-3">
+          <h2 id="removed-gifts" className="font-semibold">Removed from wishlists</h2>
+          <p className="text-sm text-muted-foreground">
+            These gifts were marked purchased before they were removed. This did not cancel any store orders.
+          </p>
+          {removed.map((gift) => (
+            <div key={gift.id} className="rounded-lg border p-3">
+              <p className="font-medium">{gift.itemTitle}</p>
+              <p className="text-sm text-muted-foreground">
+                {gift.ownerName ? `For ${gift.ownerName} · ` : ""}{gift.listTitle}
+              </p>
+            </div>
+          ))}
+        </section>
+      )}
+
       {myClaims.length === 0 ? (
         <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
-          You haven&apos;t claimed any gifts yet. Open a group and browse
-          someone&apos;s list to reserve one.
+          {removed.length > 0
+            ? "You have no active gift claims."
+            : "You haven’t claimed any gifts yet. Open a group and browse someone’s list to reserve one."}
         </div>
       ) : (
         <div className="flex flex-col gap-3">

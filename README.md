@@ -52,3 +52,11 @@ looked up. Existing user-facing behavior and surprise protections are unchanged.
 To test with a disposable embedded PostgreSQL instance:
 `npm install --no-save --package-lock=false @electric-sql/pglite`, then
 `node scripts/test-gift-history.mjs`.
+
+A wishlist removal always prompts the owner with the same no-spoilers warning.
+After a single item is deleted, the site emails verified buyer accounts that
+had marked it purchased. It never sends a notice to the wishlist owner, buyers
+who only reserved the item, or unrelated accounts. The buyer's private Giving
+page keeps a record even if email delivery fails. Neither action changes a
+retailer order. To test the targeting queries with the same disposable database:
+`node scripts/test-gift-removal.mjs`.
