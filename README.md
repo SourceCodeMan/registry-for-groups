@@ -34,3 +34,21 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Private gift history
+
+Production deployment installs `drizzle/ops/gift_history.sql`. It records an
+initial snapshot of surviving claims, then appends reservations, purchases,
+status changes, cancellations, and claim loss due to item or list deletion.
+An existing snapshot is not a reconstruction of its earlier history.
+Cancelling a registry claim is not evidence of a cancelled retailer order.
+
+Only database operators can read `registry_audit.gift_history`; do not expose
+it in the site or Data API. Account IDs can be joined to the active user table
+for names. The history does not store emails, display names, or product URLs.
+If an account is deleted, its old identifier remains but its name cannot be
+looked up. Existing user-facing behavior and surprise protections are unchanged.
+
+To test with a disposable embedded PostgreSQL instance:
+`npm install --no-save --package-lock=false @electric-sql/pglite`, then
+`node scripts/test-gift-history.mjs`.
