@@ -5,6 +5,7 @@
  * verified.
  */
 import postgres from "postgres";
+import { readFile } from "node:fs/promises";
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -44,6 +45,13 @@ try {
     console.log("[migrate] backfilled email_verified on existing users");
   }
   console.log("[migrate] 0006 applied");
+  // The audit trigger is not a preview-build operation. Do not touch preview
+  // databases even if that build inherited production connection settings.
+  if (process.env.VERCEL_ENV === "production") {
+    const migration = await readFile(new URL("../drizzle/ops/gift_history.sql", import.meta.url), "utf8");
+    await sql.unsafe(migration).simple();
+    console.log("[migrate] gift history ready");
+  }
 } catch (e) {
   console.error("[migrate] failed", e);
   process.exit(1);
