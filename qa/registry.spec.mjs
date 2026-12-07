@@ -193,7 +193,7 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   ]);
 });
 
-test('RG-GROUP-001 create a family, accept an address-bound invite once, and manage a wishlist', async ({ browser }, info) => {
+async function emailInviteFixture(browser, name) {
   const owner = await open(browser);
   const invitee = await open(browser, true);
   const outsider = await open(browser);
@@ -201,7 +201,6 @@ test('RG-GROUP-001 create a family, accept an address-bound invite once, and man
   const people = [];
   for (const [i, p] of pages.entries()) people.push(await signup(p, ['QA Group Organizer', 'QA Family Invitee', 'QA Outsider'][i]));
   for (const [i, p] of pages.entries()) await verify(p, people[i].verification);
-  const name = 'QA Family Invite Test';
   await owner.getByRole('link', { name: 'New group', exact: true }).click();
   await owner.getByLabel('Group name', { exact: true }).fill(name);
   await owner.getByRole('button', { name: 'Create group', exact: true }).click();
@@ -215,9 +214,29 @@ test('RG-GROUP-001 create a family, accept an address-bound invite once, and man
   const link = new URL((await getInvite()).text.trim().split('\n').at(-1));
   expect(link.origin).toBe(origin);
   expect(link.pathname).toMatch(/^\/join\//);
+  return { owner, invitee, outsider, name, groupUrl, targetEmail, link };
+}
+
+test('RG-INVITE-001 an emailed invite rejects a different signed-in address', async ({ browser }) => {
+  const { outsider, invitee, groupUrl, targetEmail, link } = await emailInviteFixture(browser, 'QA Email Invite Address');
   await outsider.goto(link.href);
   await outsider.getByRole('button', { name: 'Accept & join', exact: true }).click();
   await expect(outsider.getByText('This invite is invalid or has expired.', { exact: true })).toBeVisible();
+  await expect(outsider).not.toHaveURL(groupUrl);
+
+  // An already-issued session must not bypass the current verified-email check.
+  await db.unsafe('update "user" set email_verified = false where email = $1', [targetEmail]);
+  await invitee.goto(link.href);
+  await invitee.getByRole('button', { name: 'Accept & join', exact: true }).click();
+  await expect(invitee.getByText('This invite is invalid or has expired.', { exact: true })).toBeVisible();
+  await db.unsafe('update "user" set email_verified = true where email = $1', [targetEmail]);
+  await invitee.reload();
+  await invitee.getByRole('button', { name: 'Accept & join', exact: true }).click();
+  await expect(invitee).toHaveURL(groupUrl);
+});
+
+test('RG-GROUP-001 create a family, accept an invite once, and manage a wishlist', async ({ browser }, info) => {
+  const { owner, invitee, outsider, name, groupUrl, targetEmail, link } = await emailInviteFixture(browser, 'QA Family Invite Test');
   await invitee.goto(link.href);
   await invitee.getByRole('button', { name: 'Accept & join', exact: true }).click();
   await expect(invitee).toHaveURL(groupUrl);
@@ -263,4 +282,14 @@ test('RG-GROUP-001 create a family, accept an address-bound invite once, and man
   // RG-GIFT-001 positively verifies the mail capture for individual removal.
   console.log('Whole-list deletion observation:', JSON.stringify(evidence));
   await info.attach('whole-list-deletion.json', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' });
+
+  // The owner's explicitly shareable link keeps its original unbound behavior.
+  await owner.getByRole('button', { name: 'Create invite link', exact: true }).click();
+  const shareable = owner.locator('input[readonly][value*="/join/"]');
+  await expect(shareable).toBeVisible();
+  const url = new URL(await shareable.inputValue());
+  expect(url.origin).toBe(origin);
+  await outsider.goto(url.href);
+  await outsider.getByRole('button', { name: 'Accept & join', exact: true }).click();
+  await expect(outsider).toHaveURL(groupUrl);
 });
