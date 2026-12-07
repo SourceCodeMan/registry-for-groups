@@ -2,7 +2,7 @@ import "server-only";
 
 import { db } from "@/db";
 import { removedPurchasedGiftEmail, sendEmail } from "@/lib/email";
-import { myRemovedPurchasesQuery, removedGiftBuyersQuery } from "./gift-removal-queries";
+import { myRemovedPurchasesQuery, removedGiftBuyersQuery, removedListBuyersQuery } from "./gift-removal-queries";
 
 type RemovedPurchase = {
   id: string;
@@ -27,10 +27,12 @@ export async function getMyRemovedPurchases(buyerId: string): Promise<RemovedPur
   }
 }
 
-export async function notifyBuyersOfRemovedGift(
-  itemId: string,
-  ownerId: string,
-  itemTitle: string,
+type BuyerNotice = { eventId: string; email: string; ownerName: string };
+type ListBuyerNotice = BuyerNotice & { itemId: string; itemTitle: string };
+
+async function sendBuyerNotices<T extends BuyerNotice>(
+  getRecipients: () => PromiseLike<T[]>,
+  titleFor: (recipient: T) => string,
 ): Promise<void> {
   try {
     if (!process.env.RESEND_API_KEY) {
@@ -38,17 +40,15 @@ export async function notifyBuyersOfRemovedGift(
         console.error("[gift-removal] buyer email provider not configured");
       return;
     }
-    const recipients = await db.execute<{ eventId: string; email: string; ownerName: string }>(
-      removedGiftBuyersQuery(itemId, ownerId),
-    );
-    // One operation per buyer, limited fan-out; the private Giving notice
+    const recipients = await getRecipients();
+    // One operation per buyer and item, limited fan-out; the private Giving notice
     // still exists even if a delivery fails at the provider.
     for (let i = 0; i < recipients.length; i += 8) {
       const results = await Promise.allSettled(
         recipients.slice(i, i + 8).map((r) => sendEmail({
           to: r.email,
           idempotencyKey: `registry-gift-removed/${r.eventId}`,
-          ...removedPurchasedGiftEmail(itemTitle, r.ownerName),
+          ...removedPurchasedGiftEmail(titleFor(r), r.ownerName),
         })),
       );
       if (results.some((r) => r.status === "rejected"))
@@ -57,4 +57,26 @@ export async function notifyBuyersOfRemovedGift(
   } catch {
     console.error("[gift-removal] failed to send buyer notices");
   }
+}
+
+export async function notifyBuyersOfRemovedGift(
+  itemId: string,
+  ownerId: string,
+  itemTitle: string,
+): Promise<void> {
+  await sendBuyerNotices(
+    () => db.execute<BuyerNotice>(removedGiftBuyersQuery(itemId, ownerId)),
+    () => itemTitle,
+  );
+}
+
+export async function notifyBuyersOfRemovedList(
+  listId: string,
+  ownerId: string,
+  itemTitles: ReadonlyMap<string, string>,
+): Promise<void> {
+  await sendBuyerNotices(
+    () => db.execute<ListBuyerNotice>(removedListBuyersQuery(listId, ownerId)),
+    (r) => itemTitles.get(r.itemId) ?? r.itemTitle,
+  );
 }
