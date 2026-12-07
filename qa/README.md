@@ -10,7 +10,8 @@ request at the local capture; production source and provider settings are unchan
 | ID | Journey |
 | --- | --- |
 | RG-ACCOUNT-001 | Sign up, reject login before verification, follow captured link, and sign in from a fresh browser with password validation. |
-| RG-GROUP-001 | Create a group and wishlist; verify address-bound, single-use invites; check that a purchased gift remains in the buyer's history after whole-list deletion. |
+| RG-INVITE-001 | Reject a different address and an unverified intended address; then confirm the verified recipient can still redeem the same invitation. |
+| RG-GROUP-001 | Create a group and wishlist; verify that a single-use invite cannot be reused and that explicitly shareable links remain unbound; check that a purchased gift remains in the buyer's history after whole-list deletion. |
 | RG-GIFT-001 | Open a wishlist and add gifts; reserve, buy and remove items; compare cancelled warnings; ensure only the buyer receives the removal notice, including when the mock provider rejects delivery; verify private Giving history and actual audit transitions. |
 
 The gift case seeds initial memberships and an empty wishlist after browser
