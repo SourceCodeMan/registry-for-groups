@@ -9,7 +9,7 @@ import { items, lists } from "@/db/schema";
 import { requireUser, getMembership } from "@/lib/session";
 import { requireOwnedList, requireOwnedItem } from "@/lib/lists";
 import { deleteOwnedBlob } from "@/lib/blob";
-import { notifyBuyersOfRemovedGift } from "@/lib/gift-removal";
+import { notifyBuyersOfRemovedGift, notifyBuyersOfRemovedList } from "@/lib/gift-removal";
 
 /* ----------------------------- validation ----------------------------- */
 
@@ -128,13 +128,22 @@ export async function deleteListAction(listId: string): Promise<void> {
   const user = await requireUser();
   const list = await requireOwnedList(user.id, listId);
   if (!list) redirect("/app");
-  const imgs = await db
-    .select({ imageUrl: items.imageUrl })
+  const listItems = await db
+    .select({ id: items.id, title: items.title, imageUrl: items.imageUrl })
     .from(items)
     .where(eq(items.listId, listId));
-  await db.delete(lists).where(eq(lists.id, listId));
-  await Promise.all(imgs.map((r) => deleteOwnedBlob(r.imageUrl, user.id)));
-  redirect(list!.organizationId ? `/app/groups/${list!.organizationId}` : "/app");
+  const [deleted] = await db.delete(lists)
+    .where(and(eq(lists.id, listId), eq(lists.ownerUserId, user.id)))
+    .returning({ id: lists.id });
+  if (deleted) {
+    // The cascade records the precise purchaser state before this commits.
+    // Only the post-delete audit query selects recipients; no buyer information
+    // reaches the owner. A concurrent/repeated delete can't schedule it again.
+    const itemTitles = new Map(listItems.map((item) => [item.id, item.title]));
+    after(() => notifyBuyersOfRemovedList(deleted.id, user.id, itemTitles));
+    await Promise.all(listItems.map((r) => deleteOwnedBlob(r.imageUrl, user.id)));
+  }
+  redirect(list.organizationId ? `/app/groups/${list.organizationId}` : "/app");
 }
 
 /* ------------------------------- items -------------------------------- */

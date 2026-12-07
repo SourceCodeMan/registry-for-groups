@@ -251,37 +251,67 @@ test('RG-GROUP-001 create a family, accept an invite once, and manage a wishlist
   await expect(owner.getByRole('heading', { name: 'QA Whole List Removal', exact: true })).toBeVisible();
   const listId = new URL(owner.url()).pathname.split('/').at(-1);
   const item = 'QA Lamp on Entirely Removed List';
-  await addGift(owner, item);
+  const failed = 'QA Delivery Failure on Entirely Removed List';
+  const reservation = 'QA Reserved but Unbought on Removed List';
+  const unclaimed = 'QA Unclaimed on Removed List';
+  for (const title of [item, failed, reservation, unclaimed]) await addGift(owner, title);
   await invitee.getByRole('link', { name: 'Gifts requested' }).click();
-  await row(invitee, item, 'Mark purchased').getByRole('button', { name: 'Mark purchased', exact: true }).click();
-  await expect(invitee.getByText("You're getting this", { exact: true })).toBeVisible();
-  await owner.getByRole('link', { name: /Back to group/ }).click();
-  const adminPurchasedCount = await owner.getByText(/^\d+ marked purchased$/).innerText();
-  await owner.getByRole('link', { name: /QA Whole List Removal/ }).click();
-  const dialog = owner.waitForEvent('dialog').then(async d => {
-    const warning = d.message();
-    await d.accept();
+  for (const [i, title] of [item, failed].entries()) {
+    await row(invitee, title, 'Mark purchased').getByRole('button', { name: 'Mark purchased', exact: true }).click();
+    await expect(invitee.getByText("You're getting this", { exact: true })).toHaveCount(i + 1);
+  }
+  await row(invitee, reservation, 'Reserve').getByRole('button', { name: 'Reserve', exact: true }).click();
+  await expect(invitee.getByText('You reserved this', { exact: true })).toBeVisible();
+  const removalNotices = async () => (await outbox()).filter(n =>
+    n.subject === 'A gift you bought was removed from a wishlist' &&
+    [item, failed, reservation, unclaimed].some(title => n.text.includes(title)));
+  await owner.reload();
+  const deleteList = owner.getByRole('button', { name: 'Delete list', exact: true });
+  async function confirmListDeletion(accept) {
+    const dialog = owner.waitForEvent('dialog').then(async d => {
+      const warning = d.message();
+      await (accept ? d.accept() : d.dismiss());
+      return warning;
+    });
+    const [, warning] = await Promise.all([deleteList.click(), dialog]);
     return warning;
-  });
-  const [, wholeListWarning] = await Promise.all([
-    owner.getByRole('button', { name: 'Delete list', exact: true }).click(), dialog,
-  ]);
+  }
+  const cancelledWarning = await confirmListDeletion(false);
+  await expect(owner.getByRole('heading', { name: 'QA Whole List Removal' })).toBeVisible();
+  expect(await removalNotices()).toHaveLength(0);
+  const warning = await confirmListDeletion(true);
+  expect(warning).toBe(cancelledWarning);
+  expect(warning).toMatch(/(?:may|might) have already purchased/);
+  expect(warning).not.toMatch(/QA Family Invitee|QA Lamp|QA Delivery Failure|QA Reserved/);
   await expect(owner).toHaveURL(groupUrl);
+  await expect.poll(async () => (await removalNotices()).length).toBe(2);
+  const notices = await removalNotices();
+  expect(notices.map(n => n.to)).toEqual([targetEmail, targetEmail]);
+  expect(notices.find(n => n.text.includes(item))).toMatchObject({ accepted: true, key: expect.stringMatching(/^registry-gift-removed\/\d+$/) });
+  expect(notices.find(n => n.text.includes(failed))).toMatchObject({ accepted: false, key: expect.stringMatching(/^registry-gift-removed\/\d+$/) });
+  expect(new Set(notices.map(n => n.key)).size).toBe(2);
+  expect(notices.every(n => n.text.includes('did not cancel your store order'))).toBe(true);
   await invitee.getByRole('link', { name: "Gifts I'm giving", exact: true }).click();
   await expect(invitee.getByRole('heading', { name: 'Removed from wishlists', exact: true })).toBeVisible();
   await expect(invitee.getByText(item, { exact: true })).toBeVisible();
-  const events = await db.unsafe('select event_kind, previous_status from registry_audit.gift_history where list_id = $1 order by event_id', [listId]);
-  expect(events.map(x => [x.event_kind, x.previous_status])).toEqual([['claim_created', null], ['list_removed', 'purchased']]);
-  const evidence = {
-    wholeListWarning, adminPurchasedCount,
-    removalMailAttempts: (await outbox()).filter(n =>
-      n.to === targetEmail && n.subject === 'A gift you bought was removed from a wishlist' && n.text.includes(item)).length,
-    buyerHistoryVisible: true,
-  };
-  // Capture the current UX without treating absent mail as expected behavior.
-  // RG-GIFT-001 positively verifies the mail capture for individual removal.
-  console.log('Whole-list deletion observation:', JSON.stringify(evidence));
-  await info.attach('whole-list-deletion.json', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' });
+  await expect(invitee.getByText(failed, { exact: true })).toBeVisible();
+  await expect(invitee.getByText(reservation, { exact: true })).toHaveCount(0);
+  await owner.getByRole('link', { name: "Gifts I'm giving", exact: true }).click();
+  await expect(owner.getByRole('heading', { name: 'Removed from wishlists', exact: true })).toHaveCount(0);
+  await expect(owner.getByText(item, { exact: true })).toHaveCount(0);
+  await owner.goto(groupUrl);
+  const events = await db.unsafe('select event_id::text, event_kind, previous_status, item_title from registry_audit.gift_history where list_id = $1 order by event_id', [listId]);
+  for (const [title, state] of [[item, 'purchased'], [failed, 'purchased'], [reservation, 'reserved']]) {
+    const history = events.filter(x => x.item_title === title);
+    expect(history.map(x => [x.event_kind, x.previous_status])).toEqual([['claim_created', null], ['list_removed', state]]);
+    if (state === 'purchased') expect(notices.find(n => n.text.includes(title)).key).toBe('registry-gift-removed/' + history[1].event_id);
+  }
+  expect(events.some(x => x.item_title === unclaimed)).toBe(false);
+  expect(await removalNotices()).toHaveLength(2);
+  await info.attach('whole-list-deletion.json', { body: JSON.stringify({
+    privatePurchaseNotices: notices.length, accepted: notices.filter(n => n.accepted).length,
+    buyerHistoryVisibleAfterFailedDelivery: true,
+  }), contentType: 'application/json' });
 
   // The owner's explicitly shareable link keeps its original unbound behavior.
   await owner.getByRole('button', { name: 'Create invite link', exact: true }).click();
