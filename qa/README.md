@@ -10,16 +10,17 @@ request at the local capture; production source and provider settings are unchan
 | ID | Journey |
 | --- | --- |
 | RG-ACCOUNT-001 | Sign up, reject login before verification, follow captured link, and sign in from a fresh browser with password validation. |
+| RG-GROUP-001 | Create a group and wishlist; verify address-bound, single-use invites; check that a purchased gift remains in the buyer's history after whole-list deletion. |
 | RG-GIFT-001 | Open a wishlist and add gifts; reserve, buy and remove items; compare cancelled warnings; ensure only the buyer receives the removal notice, including when the mock provider rejects delivery; verify private Giving history and actual audit transitions. |
 
 The gift case seeds initial memberships and an empty wishlist after browser
-signup; it does not cover new group creation or invites. It does not verify
+signup; the group case covers new group creation and invites separately. The suite does not verify
 production email delivery, real accounts, Turnstile, retailer orders, or the
 real-device experience. No app or production database is deployed by this workflow.
 
 ## Local run
 
-From a clean checkout on Linux (Node 24, Docker, and a free port 55432):
+From a clean checkout on Linux (Node 24, Docker, and free ports 4317, 4318, and 55432):
 
 ```sh
 docker run --rm -d --name registry-qa-postgres -p 127.0.0.1:55432:5432 \
