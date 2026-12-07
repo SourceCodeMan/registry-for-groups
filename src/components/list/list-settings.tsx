@@ -51,7 +51,7 @@ export function ListSettings({
   }
 
   function del() {
-    if (!confirm("Delete this whole list and everything on it?")) return;
+    if (!confirm("Delete this whole list and everything on it? Someone may have already purchased a gift from this list.")) return;
     startDelete(async () => {
       await deleteListAction(list.id);
     });
