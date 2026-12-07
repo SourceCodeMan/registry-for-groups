@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -80,8 +80,14 @@ try {
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   if (!ready) throw new Error('Disposable Registry app did not start');
-  execFileSync(process.execPath, [resolve('node_modules/@playwright/test/cli.js'), 'test', '-c', 'qa/playwright.config.mjs'],
+  // Keep the loopback mail receiver responsive while Playwright uses the app.
+  const tests = spawn(process.execPath, [resolve('node_modules/@playwright/test/cli.js'), 'test', '-c', 'qa/playwright.config.mjs'],
     { stdio: 'inherit', env: { ...process.env, REGISTRY_QA_LOCAL: '1' } });
+  const exit = await new Promise((ok, fail) => {
+    tests.once('error', fail);
+    tests.once('exit', code => ok(code ?? 1));
+  });
+  if (exit !== 0) process.exitCode = exit;
 } catch (error) {
   console.error(error);
   process.exitCode = 1;
