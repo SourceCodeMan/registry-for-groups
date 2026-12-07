@@ -64,7 +64,7 @@ test('RG-ACCOUNT-001 sign up, reject unverified and wrong passwords, then sign i
   await expect(fresh.getByRole('heading', { name: 'Your groups' })).toBeVisible();
 });
 
-const gift = { purchased: 'QA Fleece Blanket', reserved: 'QA Enamel Mug', free: 'QA Unclaimed Puzzle', failure: 'QA Delivery Failure Trinket' };
+const gift = { purchased: 'QA Fleece Blanket', reserved: 'QA Enamel Mug', free: 'QA Unclaimed Puzzle', failure: 'QA Delivery Failure Trinket', released: 'QA Released Hat' };
 const row = (page, title, button) => page.locator('div.rounded-lg.border.p-3')
   .filter({ has: page.getByText(title, { exact: true }) })
   .filter({ has: page.getByRole('button', { name: button, exact: true }) });
@@ -102,7 +102,7 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
     [holder, 'QA Gift Holder'], [stranger, 'QA Unrelated Member']]) {
     people.push(await signup(p, name));
   }
-  await Promise.all([owner, buyer, holder, stranger].map((p, i) => verify(p, people[i].verification)));
+  for (const [i, p] of [owner, buyer, holder, stranger].entries()) await verify(p, people[i].verification);
   const [ownerEmail, buyerEmail, holderEmail] = people.map(p => p.email);
   const group = 'qa-' + randomUUID();
   const list = 'list-' + randomUUID();
@@ -122,6 +122,7 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   await addGift(owner, gift.reserved);
   await addGift(owner, gift.free);
   await addGift(owner, gift.failure);
+  await addGift(owner, gift.released);
   await buyer.getByRole('link', { name: 'Gifts requested' }).click();
   await holder.getByRole('link', { name: 'Gifts requested' }).click();
 
@@ -133,6 +134,12 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
     await row(holder, title, 'Reserve').getByRole('button', { name: 'Reserve', exact: true }).click();
     await expect(holder.getByText('You reserved this', { exact: true })).toHaveCount(title === gift.purchased ? 1 : 2);
   }
+  await row(holder, gift.released, 'Reserve').getByRole('button', { name: 'Reserve', exact: true }).click();
+  const release = row(holder, gift.released, 'Release').getByRole('button', { name: 'Release', exact: true });
+  await release.click();
+  await expect(row(holder, gift.released, 'Reserve').getByRole('button', { name: 'Reserve', exact: true })).toBeVisible();
+  const releaseEvents = await db.unsafe('select event_kind from registry_audit.gift_history where list_id = $1 and item_title = $2 order by event_id', [list, gift.released]);
+  expect(releaseEvents.map(e => e.event_kind)).toEqual(['claim_created', 'claim_cancelled']);
   await row(buyer, gift.failure, 'Mark purchased').getByRole('button', { name: 'Mark purchased', exact: true }).click();
   await expect(buyer.getByText("You're getting this", { exact: true })).toHaveCount(2);
   await owner.reload();
@@ -163,6 +170,8 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   expect(notices.find(x => x.text.includes(gift.failure))).toMatchObject({ accepted: false });
   expect(notices.every(x => x.text.includes('did not cancel your store order'))).toBe(true);
 
+  // The 404 correctly has no signed-in app header. Return to the app first.
+  await stranger.goto(origin + '/app');
   for (const p of [buyer, holder, owner, stranger]) {
     await p.getByRole('link', { name: "Gifts I'm giving", exact: true }).click();
     const history = p.getByRole('heading', { name: 'Removed from wishlists', exact: true });
@@ -182,4 +191,76 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   expect(events.filter(e => e.email === holderEmail).map(e => [e.event_kind, e.previous_status, e.new_status])).toEqual([
     ['claim_created', null, 'reserved'], ['item_removed', 'reserved', null],
   ]);
+});
+
+test('RG-GROUP-001 create a family, accept an address-bound invite once, and manage a wishlist', async ({ browser }, info) => {
+  const owner = await open(browser);
+  const invitee = await open(browser, true);
+  const outsider = await open(browser);
+  const pages = [owner, invitee, outsider];
+  const people = [];
+  for (const [i, p] of pages.entries()) people.push(await signup(p, ['QA Group Organizer', 'QA Family Invitee', 'QA Outsider'][i]));
+  for (const [i, p] of pages.entries()) await verify(p, people[i].verification);
+  const name = 'QA Family Invite Test';
+  await owner.getByRole('link', { name: 'New group', exact: true }).click();
+  await owner.getByLabel('Group name', { exact: true }).fill(name);
+  await owner.getByRole('button', { name: 'Create group', exact: true }).click();
+  await expect(owner.getByRole('heading', { name, exact: true })).toBeVisible();
+  const groupUrl = owner.url();
+  const targetEmail = people[1].email;
+  await owner.getByPlaceholder('name@example.com').fill(targetEmail);
+  await owner.getByRole('button', { name: 'Send', exact: true }).click();
+  const getInvite = async () => (await outbox()).find(n => n.to === targetEmail && n.subject.startsWith("You're invited to"));
+  await expect.poll(getInvite).toBeTruthy();
+  const link = new URL((await getInvite()).text.trim().split('\n').at(-1));
+  expect(link.origin).toBe(origin);
+  expect(link.pathname).toMatch(/^\/join\//);
+  await outsider.goto(link.href);
+  await outsider.getByRole('button', { name: 'Accept & join', exact: true }).click();
+  await expect(outsider.getByText('This invite is invalid or has expired.', { exact: true })).toBeVisible();
+  await invitee.goto(link.href);
+  await invitee.getByRole('button', { name: 'Accept & join', exact: true }).click();
+  await expect(invitee).toHaveURL(groupUrl);
+  await expect(invitee.getByRole('heading', { name, exact: true })).toBeVisible();
+  await expect(invitee.getByRole('button', { name: 'Create invite link', exact: true })).toHaveCount(0);
+  await outsider.goto(link.href);
+  await expect(outsider.getByText('Invite not available', { exact: true })).toBeVisible();
+
+  await owner.getByRole('link', { name: 'New list', exact: true }).click();
+  await owner.getByLabel('List name', { exact: true }).fill('QA Whole List Removal');
+  await owner.getByRole('button', { name: 'Create list', exact: true }).click();
+  await expect(owner.getByRole('heading', { name: 'QA Whole List Removal', exact: true })).toBeVisible();
+  const listId = new URL(owner.url()).pathname.split('/').at(-1);
+  const item = 'QA Lamp on Entirely Removed List';
+  await addGift(owner, item);
+  await invitee.getByRole('link', { name: 'Gifts requested' }).click();
+  await row(invitee, item, 'Mark purchased').getByRole('button', { name: 'Mark purchased', exact: true }).click();
+  await expect(invitee.getByText("You're getting this", { exact: true })).toBeVisible();
+  await owner.getByRole('link', { name: /Back to group/ }).click();
+  const adminPurchasedCount = await owner.getByText(/^\d+ marked purchased$/).innerText();
+  await owner.getByRole('link', { name: /QA Whole List Removal/ }).click();
+  const dialog = owner.waitForEvent('dialog').then(async d => {
+    const warning = d.message();
+    await d.accept();
+    return warning;
+  });
+  const [, wholeListWarning] = await Promise.all([
+    owner.getByRole('button', { name: 'Delete list', exact: true }).click(), dialog,
+  ]);
+  await expect(owner).toHaveURL(groupUrl);
+  await invitee.getByRole('link', { name: "Gifts I'm giving", exact: true }).click();
+  await expect(invitee.getByRole('heading', { name: 'Removed from wishlists', exact: true })).toBeVisible();
+  await expect(invitee.getByText(item, { exact: true })).toBeVisible();
+  const events = await db.unsafe('select event_kind, previous_status from registry_audit.gift_history where list_id = $1 order by event_id', [listId]);
+  expect(events.map(x => [x.event_kind, x.previous_status])).toEqual([['claim_created', null], ['list_removed', 'purchased']]);
+  const evidence = {
+    wholeListWarning, adminPurchasedCount,
+    removalMailAttempts: (await outbox()).filter(n =>
+      n.to === targetEmail && n.subject === 'A gift you bought was removed from a wishlist' && n.text.includes(item)).length,
+    buyerHistoryVisible: true,
+  };
+  // Capture the current UX without treating absent mail as expected behavior.
+  // RG-GIFT-001 positively verifies the mail capture for individual removal.
+  console.log('Whole-list deletion observation:', JSON.stringify(evidence));
+  await info.attach('whole-list-deletion.json', { body: JSON.stringify(evidence, null, 2), contentType: 'application/json' });
 });
