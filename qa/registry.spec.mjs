@@ -27,6 +27,9 @@ async function login(page, email, key) {
 }
 
 async function signup(page, name) {
+  // Every synthetic browser shares one loopback IP. Start fixture signups
+  // with a fresh limiter window without changing the application's policies.
+  await db.unsafe('delete from rate_limit');
   const email = 'qa-' + randomUUID() + '@example.test';
   await page.goto(origin + '/signup');
   await page.getByLabel('Name', { exact: true }).fill(name);
@@ -94,10 +97,11 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   const buyer = await open(browser, true);
   const holder = await open(browser);
   const stranger = await open(browser);
-  const people = await Promise.all([
-    signup(owner, 'QA List Owner'), signup(buyer, 'QA Gift Buyer'),
-    signup(holder, 'QA Gift Holder'), signup(stranger, 'QA Unrelated Member'),
-  ]);
+  const people = [];
+  for (const [p, name] of [[owner, 'QA List Owner'], [buyer, 'QA Gift Buyer'],
+    [holder, 'QA Gift Holder'], [stranger, 'QA Unrelated Member']]) {
+    people.push(await signup(p, name));
+  }
   await Promise.all([owner, buyer, holder, stranger].map((p, i) => verify(p, people[i].verification)));
   const [ownerEmail, buyerEmail, holderEmail] = people.map(p => p.email);
   const group = 'qa-' + randomUUID();
