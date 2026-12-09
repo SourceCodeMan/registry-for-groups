@@ -80,23 +80,34 @@ jobs:
           target="results/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
           node --input-type=module - "$target" <<'JS'
           import { readFileSync, writeFileSync } from 'node:fs';
+          // Keep this manifest in sync with qa/summarize.mjs.
+          const requiredIds = ["RG-ACCOUNT-001","RG-GIFT-001","RG-INVITE-001","RG-GROUP-001"];
           let cases = [];
+          let identityVerified = false;
           try {
             const value = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/registry-results/summary.json', 'utf8'));
             if (value.commit === process.env.GITHUB_SHA &&
                 value.runId === process.env.GITHUB_RUN_ID && value.attempt === process.env.GITHUB_RUN_ATTEMPT &&
                 Array.isArray(value.cases)) {
-              cases = value.cases.filter(test => /^RG-[A-Z]+-\d{3}$/.test(test.id) &&
+              identityVerified = value.verified === true;
+              cases = value.cases.filter(test => test && /^RG-[A-Z]+-\d{3}$/.test(test.id) &&
                 ['expected', 'unexpected', 'flaky', 'skipped'].includes(test.outcome))
                 .map(({ id, outcome }) => ({ id, outcome }));
             }
           } catch (error) {
             if (error.code !== 'ENOENT') throw error;
           }
+          const seen = new Set(cases.map(test => test.id));
+          const missingIds = requiredIds.filter(id => !seen.has(id));
+          const evidenceVerified = identityVerified && !missingIds.length &&
+            seen.size === requiredIds.length && cases.length === requiredIds.length &&
+            cases.every(test => test.outcome === 'expected');
+          const browserJobResult = process.env.BROWSER_JOB_RESULT;
           const result = {
             schema: 1, commit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
-            attempt: process.env.GITHUB_RUN_ATTEMPT, outcome: process.env.BROWSER_JOB_RESULT,
-            checkedAt: new Date().toISOString(), cases,
+            attempt: process.env.GITHUB_RUN_ATTEMPT, browserJobResult,
+            outcome: browserJobResult === 'success' && !evidenceVerified ? 'failure' : browserJobResult,
+            checkedAt: new Date().toISOString(), cases, missingIds, evidenceVerified,
           };
           writeFileSync(process.argv[2], JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
           JS
