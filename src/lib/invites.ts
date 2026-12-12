@@ -2,7 +2,7 @@ import "server-only";
 import crypto from "crypto";
 import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { groupInvites, member, organization } from "@/db/schema";
+import { groupInvites, member, organization, user as users } from "@/db/schema";
 
 const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // 72h
 
@@ -123,12 +123,20 @@ export async function getInvitePreview(token: string) {
  */
 export async function acceptInviteToken(token: string, userId: string) {
   const tokenHash = hashToken(token);
+  // An unaddressed link is intentionally shareable. An emailed invitation is
+  // redeemable only by its intended verified address, checked on the server.
+  // Use the same guard at lookup and consumption; failed checks change nothing.
+  const canRedeem = sql`(${groupInvites.email} IS NULL OR EXISTS (
+    SELECT 1 FROM ${users}
+    WHERE ${users.id} = ${userId} AND ${users.emailVerified}
+      AND lower(btrim(${users.email})) = lower(btrim(${groupInvites.email}))
+  ))`;
 
   return db.transaction(async (tx) => {
     const found = await tx
       .select({ organizationId: groupInvites.organizationId })
       .from(groupInvites)
-      .where(liveInvite(tokenHash))
+      .where(and(liveInvite(tokenHash), canRedeem))
       .limit(1);
     if (!found[0]) return { ok: false as const };
     const organizationId = found[0].organizationId;
@@ -145,7 +153,7 @@ export async function acceptInviteToken(token: string, userId: string) {
     const consumed = await tx
       .update(groupInvites)
       .set({ uses: sql`${groupInvites.uses} + 1` })
-      .where(liveInvite(tokenHash))
+      .where(and(liveInvite(tokenHash), canRedeem))
       .returning({ id: groupInvites.id });
     if (consumed.length !== 1) return { ok: false as const };
 
