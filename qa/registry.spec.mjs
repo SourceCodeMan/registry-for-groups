@@ -19,11 +19,24 @@ async function open(browser, phone = false) {
   return context.newPage();
 }
 
-async function login(page, email, key) {
-  await page.goto(origin + '/login');
+async function login(page, email, key, { navigate = true } = {}) {
+  if (navigate) await page.goto(origin + '/login');
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill(key);
   await page.getByRole('button', { name: 'Log in', exact: true }).click();
+}
+
+async function openRemovalEmail(page, notice) {
+  expect(notice).toMatchObject({ accepted: true });
+  expect(notice.text).toContain("Gifts I'm giving → Removed from wishlists");
+  expect(notice.text).toContain('Open gift history: ' + origin + '/giving');
+  expect(notice.text).toContain('did not cancel your store order');
+  // Render the captured HTML without talking to a mail provider or outside URLs.
+  await page.setContent(notice.html);
+  await expect(page.getByText(/did not cancel your store order/)).toBeVisible();
+  const link = page.getByRole('link', { name: 'Open gift history', exact: true });
+  await expect(link).toHaveAttribute('href', origin + '/giving');
+  await link.click();
 }
 
 async function signup(page, name) {
@@ -184,6 +197,24 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
       await expect(history).toHaveCount(0);
     }
   }
+  const received = notices.find(x => x.text.includes(gift.purchased));
+  const freshPhone = await open(browser, true);
+  await openRemovalEmail(freshPhone, received);
+  await expect(freshPhone).toHaveURL(origin + '/login?redirect=%2Fapp%2Fgiving');
+  await login(freshPhone, buyerEmail, password, { navigate: false });
+  await expect(freshPhone).toHaveURL(origin + '/app/giving');
+  const removedOnPhone = freshPhone.getByRole('region', { name: 'Removed from wishlists' });
+  await expect(removedOnPhone.getByText(gift.purchased, { exact: true })).toBeVisible();
+  await expect(removedOnPhone.getByText(/For QA List Owner · QA Winter Wishlist/)).toBeVisible();
+  await freshPhone.context().close();
+
+  // Anyone reusing the same generic link sees only their own history.
+  const forwarded = await stranger.context().newPage();
+  await openRemovalEmail(forwarded, received);
+  await expect(forwarded).toHaveURL(origin + '/app/giving');
+  await expect(forwarded.getByRole('heading', { name: 'Removed from wishlists' })).toHaveCount(0);
+  await expect(forwarded.getByText(gift.purchased, { exact: true })).toHaveCount(0);
+  await forwarded.close();
   const events = await db.unsafe('select h.event_kind, h.previous_status, h.new_status, u.email from registry_audit.gift_history h join "user" u on u.id = h.buyer_id where h.list_id = $1 and h.item_title = $2 order by h.event_id', [list, gift.purchased]);
   expect(events.filter(e => e.email === buyerEmail).map(e => [e.event_kind, e.previous_status, e.new_status])).toEqual([
     ['claim_created', null, 'reserved'], ['status_changed', 'reserved', 'purchased'], ['item_removed', 'purchased', null],
@@ -291,6 +322,11 @@ test('RG-GROUP-001 create a family, accept an invite once, and manage a wishlist
   expect(notices.find(n => n.text.includes(failed))).toMatchObject({ accepted: false, key: expect.stringMatching(/^registry-gift-removed\/\d+$/) });
   expect(new Set(notices.map(n => n.key)).size).toBe(2);
   expect(notices.every(n => n.text.includes('did not cancel your store order'))).toBe(true);
+  const listNoticePage = await invitee.context().newPage();
+  await openRemovalEmail(listNoticePage, notices.find(x => x.text.includes(item)));
+  await expect(listNoticePage).toHaveURL(origin + '/app/giving');
+  await expect(listNoticePage.getByText(item, { exact: true })).toBeVisible();
+  await listNoticePage.close();
   await invitee.getByRole('link', { name: "Gifts I'm giving", exact: true }).click();
   await expect(invitee.getByRole('heading', { name: 'Removed from wishlists', exact: true })).toBeVisible();
   await expect(invitee.getByText(item, { exact: true })).toBeVisible();

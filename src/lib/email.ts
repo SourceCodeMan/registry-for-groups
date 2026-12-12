@@ -161,9 +161,13 @@ export function removedPurchasedGiftEmail(itemTitle: string, recipientName: stri
   const heading = "A gift you bought was removed from a wishlist";
   const line = `${recipient} removed "${title}" from their wishlist after you marked it purchased.`;
   const note = "This did not cancel your store order. You can still give the gift or check your order separately.";
+  const origin = publicAppUrl();
+  const url = origin ? `${origin}/giving` : null;
+  const directions = "Sign in to Registry for Groups and open Gifts I'm giving → Removed from wishlists to see who the gift was for.";
   return {
     subject: heading,
-    html: shell(heading, `<p>${esc(line)}</p><p>${note}</p>`),
-    text: `${line}\n\n${note}`,
+    html: shell(heading, `<p>${esc(line)}</p><p>${note}</p><p>${esc(directions)}</p>`,
+      url ? { url: esc(url), label: "Open gift history" } : undefined),
+    text: `${line}\n\n${note}\n\n${directions}${url ? `\n\nOpen gift history: ${url}` : ""}`,
   };
 }
