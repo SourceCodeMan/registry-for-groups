@@ -237,8 +237,11 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   expect(signedIn.ok()).toBe(true);
   await expect(freshPhone).toHaveURL(origin + '/app/giving');
   const removedOnPhone = freshPhone.getByRole('region', { name: 'Removed from wishlists' });
-  await expect(removedOnPhone.getByText(gift.purchased, { exact: true })).toBeVisible();
-  await expect(removedOnPhone.getByText(/For QA List Owner · QA Winter Wishlist/)).toBeVisible();
+  const purchasedCard = removedOnPhone.locator('div.rounded-lg.border.p-3')
+    .filter({ has: freshPhone.getByText(gift.purchased, { exact: true }) });
+  await expect(purchasedCard).toHaveCount(1);
+  await expect(purchasedCard.getByText(gift.purchased, { exact: true })).toBeVisible();
+  await expect(purchasedCard.getByText('For QA List Owner · QA Winter Wishlist', { exact: true })).toBeVisible();
   await freshPhone.context().close();
 
   // Anyone reusing the same generic link sees only their own history.
