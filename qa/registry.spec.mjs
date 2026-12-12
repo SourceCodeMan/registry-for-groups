@@ -12,10 +12,18 @@ const outbox = async () => {
 };
 test.afterAll(async () => { await db.end(); });
 
-async function open(browser, phone = false) {
+async function open(browser, phone = false, { beforeLocalScript } = {}) {
   const context = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
-  await context.route('**/*', route =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  // One handler owns each request. Keep the network boundary active for this context.
+  await context.route('**/*', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.origin !== origin) return route.abort();
+    if (beforeLocalScript && request.resourceType() === 'script' && url.pathname.startsWith('/_next/static/')) {
+      await beforeLocalScript();
+    }
+    return route.continue();
+  });
   return context.newPage();
 }
 
@@ -198,22 +206,18 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
     }
   }
   const received = notices.find(x => x.text.includes(gift.purchased));
-  const freshPhone = await open(browser, true);
   // Exercise startup on a cold browser without a timing-dependent sleep.
   const loginUrl = origin + '/login?redirect=%2Fapp%2Fgiving';
   let releaseScripts;
   const scriptsReady = new Promise(resolve => { releaseScripts = resolve; });
   let markHeld;
   const scriptHeld = new Promise(resolve => { markHeld = resolve; });
-  const holdLocalScripts = async route => {
-    if (route.request().resourceType() === 'script') {
+  const freshPhone = await open(browser, true, {
+    beforeLocalScript: () => {
       markHeld();
-      await scriptsReady;
-    }
-    await route.fallback();
-  };
-  const localChunks = origin + '/_next/static/**';
-  await freshPhone.route(localChunks, holdLocalScripts);
+      return scriptsReady;
+    },
+  });
   const openNotice = openRemovalEmail(freshPhone, received);
   try {
     await freshPhone.waitForURL(loginUrl, { waitUntil: 'commit' });
@@ -224,7 +228,6 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   } finally {
     releaseScripts();
     await openNotice;
-    await freshPhone.unroute(localChunks, holdLocalScripts);
   }
   const [signedIn] = await Promise.all([
     freshPhone.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/sign-in/email' &&
