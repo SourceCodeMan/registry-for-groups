@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -27,6 +27,11 @@ function safePath(p: string | null): string {
   return p && p.startsWith("/") && !p.startsWith("//") ? p : "/app";
 }
 
+// During server rendering and hydration, React has not attached onSubmit yet.
+const subscribeToReadiness = () => () => {};
+const clientReady = () => true;
+const serverReady = () => false;
+
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -35,6 +40,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     ? `?redirect=${encodeURIComponent(params.get("redirect")!)}`
     : "";
 
+  const ready = useSyncExternalStore(subscribeToReadiness, clientReady, serverReady);
   const [loading, setLoading] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -48,6 +54,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (!ready || loading) return;
     if (needsCaptcha && !captchaToken) {
       toast.error("Please complete the verification.");
       return;
@@ -107,13 +114,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             : "Log in to your registries."}
         </CardDescription>
       </CardHeader>
-      <form onSubmit={onSubmit}>
+      <form onSubmit={onSubmit} aria-busy={!ready || loading}>
         <CardContent className="flex flex-col gap-4">
           {isSignup && (
             <div className="flex flex-col gap-2">
               <Label htmlFor="name">Name</Label>
               <Input
                 id="name"
+                disabled={!ready}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -125,6 +133,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             <Label htmlFor="email">Email</Label>
             <Input
               id="email"
+              disabled={!ready}
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -146,6 +155,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             </div>
             <Input
               id="password"
+              disabled={!ready}
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -164,12 +174,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           )}
         </CardContent>
         <CardFooter className="mt-6 flex flex-col gap-3">
-          <Button type="submit" className="w-full" disabled={loading}>
-            {loading
-              ? "Please wait…"
-              : isSignup
-                ? "Create account"
-                : "Log in"}
+          <Button type="submit" className="w-full" disabled={!ready || loading}>
+            {!ready || loading ? "Please wait…" : isSignup ? "Create account" : "Log in"}
           </Button>
           <p className="text-sm text-muted-foreground">
             {isSignup ? (

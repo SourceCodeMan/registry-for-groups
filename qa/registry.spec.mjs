@@ -199,9 +199,39 @@ test('RG-GIFT-001 purchase, anonymous owner warning, buyer-only removal and fall
   }
   const received = notices.find(x => x.text.includes(gift.purchased));
   const freshPhone = await open(browser, true);
-  await openRemovalEmail(freshPhone, received);
-  await expect(freshPhone).toHaveURL(origin + '/login?redirect=%2Fapp%2Fgiving');
-  await login(freshPhone, buyerEmail, password, { navigate: false });
+  // Exercise startup on a cold browser without a timing-dependent sleep.
+  const loginUrl = origin + '/login?redirect=%2Fapp%2Fgiving';
+  let releaseScripts;
+  const scriptsReady = new Promise(resolve => { releaseScripts = resolve; });
+  let markHeld;
+  const scriptHeld = new Promise(resolve => { markHeld = resolve; });
+  const holdLocalScripts = async route => {
+    if (route.request().resourceType() === 'script') {
+      markHeld();
+      await scriptsReady;
+    }
+    await route.fallback();
+  };
+  const localChunks = origin + '/_next/static/**';
+  await freshPhone.route(localChunks, holdLocalScripts);
+  const openNotice = openRemovalEmail(freshPhone, received);
+  try {
+    await freshPhone.waitForURL(loginUrl, { waitUntil: 'commit' });
+    await scriptHeld;
+    await expect(freshPhone.getByLabel('Email', { exact: true })).toBeDisabled();
+    await expect(freshPhone.locator('button[type="submit"]')).toBeDisabled();
+    await expect(freshPhone).toHaveURL(loginUrl);
+  } finally {
+    releaseScripts();
+    await openNotice;
+    await freshPhone.unroute(localChunks, holdLocalScripts);
+  }
+  const [signedIn] = await Promise.all([
+    freshPhone.waitForResponse(response => new URL(response.url()).pathname === '/api/auth/sign-in/email' &&
+      response.request().method() === 'POST'),
+    login(freshPhone, buyerEmail, password, { navigate: false }),
+  ]);
+  expect(signedIn.ok()).toBe(true);
   await expect(freshPhone).toHaveURL(origin + '/app/giving');
   const removedOnPhone = freshPhone.getByRole('region', { name: 'Removed from wishlists' });
   await expect(removedOnPhone.getByText(gift.purchased, { exact: true })).toBeVisible();
