@@ -1,0 +1,123 @@
+name: End-user QA
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Browser regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: registry_qa
+          POSTGRES_USER: registry_qa
+          POSTGRES_PASSWORD: fixture_only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U registry_qa -d registry_qa"
+          --health-interval 5s
+          --health-timeout 4s
+          --health-retries 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npm install --no-save --package-lock=false @playwright/test@1.65.2
+      - run: npx playwright install --with-deps chromium
+      - run: node qa/run.mjs
+      - name: Record case outcomes
+        if: always()
+        run: node qa/summarize.mjs
+      - name: Save browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-evidence-${{ github.run_attempt }}
+          path: qa-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+  archive:
+    name: Archive main run
+    if: always() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: browser
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: qa-history
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        id: download
+        continue-on-error: true
+        with:
+          name: browser-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/registry-results
+      - name: Archive the result without running artifact code
+        env:
+          BROWSER_JOB_RESULT: ${{ needs.browser.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          target="results/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.json"
+          node --input-type=module - "$target" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          // Keep this manifest in sync with qa/summarize.mjs.
+          const requiredIds = ["RG-ACCOUNT-001","RG-GIFT-001","RG-INVITE-001","RG-GROUP-001"];
+          let cases = [];
+          let identityVerified = false;
+          try {
+            const value = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/registry-results/summary.json', 'utf8'));
+            if (value.commit === process.env.GITHUB_SHA &&
+                value.runId === process.env.GITHUB_RUN_ID && value.attempt === process.env.GITHUB_RUN_ATTEMPT &&
+                Array.isArray(value.cases)) {
+              identityVerified = value.verified === true;
+              cases = value.cases.filter(test => test && /^RG-[A-Z]+-\d{3}$/.test(test.id) &&
+                ['expected', 'unexpected', 'flaky', 'skipped'].includes(test.outcome))
+                .map(({ id, outcome }) => ({ id, outcome }));
+            }
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+          }
+          const seen = new Set(cases.map(test => test.id));
+          const missingIds = requiredIds.filter(id => !seen.has(id));
+          const evidenceVerified = identityVerified && !missingIds.length &&
+            seen.size === requiredIds.length && cases.length === requiredIds.length &&
+            cases.every(test => test.outcome === 'expected');
+          const browserJobResult = process.env.BROWSER_JOB_RESULT;
+          const result = {
+            schema: 1, commit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
+            attempt: process.env.GITHUB_RUN_ATTEMPT, browserJobResult,
+            outcome: browserJobResult === 'success' && !evidenceVerified ? 'failure' : browserJobResult,
+            checkedAt: new Date().toISOString(), cases, missingIds, evidenceVerified,
+          };
+          writeFileSync(process.argv[2], JSON.stringify(result, null, 2) + '\n', { flag: 'wx' });
+          JS
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- "$target"
+          git commit -m "QA: record run ${GITHUB_RUN_ID} attempt ${GITHUB_RUN_ATTEMPT}"
+          for delay in 0 2 4; do
+            sleep "$delay"
+            git push origin HEAD:qa-history && exit 0
+            git pull --rebase origin qa-history
+          done
+          exit 1
