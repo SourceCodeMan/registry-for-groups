@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { and, asc, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { items, lists } from "@/db/schema";
@@ -129,7 +129,7 @@ export async function deleteListAction(listId: string): Promise<void> {
   const list = await requireOwnedList(user.id, listId);
   if (!list) redirect("/app");
   const listItems = await db
-    .select({ id: items.id, title: items.title, imageUrl: items.imageUrl })
+    .select({ id: items.id, title: items.title, imageUrl: items.imageUrl, completed: items.occasionCompletedAt })
     .from(items)
     .where(eq(items.listId, listId));
   const [deleted] = await db.delete(lists)
@@ -140,7 +140,8 @@ export async function deleteListAction(listId: string): Promise<void> {
     // Only the post-delete audit query selects recipients; no buyer information
     // reaches the owner. A concurrent/repeated delete can't schedule it again.
     const itemTitles = new Map(listItems.map((item) => [item.id, item.title]));
-    after(() => notifyBuyersOfRemovedList(deleted.id, user.id, itemTitles));
+    const completedIds = new Set(listItems.filter((item) => item.completed).map((item) => item.id));
+    after(() => notifyBuyersOfRemovedList(deleted.id, user.id, itemTitles, completedIds));
     await Promise.all(listItems.map((r) => deleteOwnedBlob(r.imageUrl, user.id)));
   }
   redirect(list.organizationId ? `/app/groups/${list.organizationId}` : "/app");
@@ -228,7 +229,10 @@ export async function updateItemAction(
   if ("error" in v) return { ok: false, error: v.error };
 
   const oldImage = owned.item.imageUrl;
-  await db.update(items).set(v.values).where(eq(items.id, itemId));
+  const [updated] = await db.update(items).set(v.values)
+    .where(and(eq(items.id, itemId), isNull(items.occasionCompletedAt)))
+    .returning({ id: items.id });
+  if (!updated) return { ok: false, error: "Not found." };
   // A swapped-out photo we hosted shouldn't linger publicly.
   if (oldImage && oldImage !== v.values.imageUrl) {
     await deleteOwnedBlob(oldImage, user.id);
@@ -243,7 +247,7 @@ export async function deleteItemAction(
   const owned = await requireOwnedItem(user.id, itemId);
   if (!owned) return { ok: false, error: "Not found." };
   const [deleted] = await db.delete(items)
-    .where(and(eq(items.id, itemId), eq(items.listId, owned.list.id)))
+    .where(and(eq(items.id, itemId), eq(items.listId, owned.list.id), isNull(items.occasionCompletedAt)))
     .returning({ id: items.id, title: items.title, imageUrl: items.imageUrl });
   if (deleted) {
     // The claim trigger records the exact state at deletion, in the same
@@ -273,6 +277,7 @@ export async function moveItemAction(
       .where(
         and(
           eq(items.listId, current.listId),
+          isNull(items.occasionCompletedAt),
           dir === "up"
             ? lt(items.sortOrder, current.sortOrder)
             : gt(items.sortOrder, current.sortOrder),
@@ -289,11 +294,11 @@ export async function moveItemAction(
     await tx
       .update(items)
       .set({ sortOrder: neighbor.sortOrder })
-      .where(eq(items.id, current.id));
+      .where(and(eq(items.id, current.id), isNull(items.occasionCompletedAt)));
     await tx
       .update(items)
       .set({ sortOrder: current.sortOrder })
-      .where(eq(items.id, neighbor.id));
+      .where(and(eq(items.id, neighbor.id), isNull(items.occasionCompletedAt)));
   });
   return { ok: true };
 }

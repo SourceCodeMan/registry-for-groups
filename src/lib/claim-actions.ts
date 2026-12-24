@@ -29,9 +29,10 @@ async function setClaim(
   let previous: string | undefined;
   try {
     const outcome = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select id from items where id = ${itemId} for update`,
+      const locked = await tx.execute(
+        sql`select id from items where id = ${itemId} and occasion_completed_at is null for update`,
       );
+      if (!locked.length) return "full" as const;
       const [existing] = await tx
         .select({ state: claims.state })
         .from(claims)

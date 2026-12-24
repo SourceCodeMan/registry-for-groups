@@ -60,3 +60,15 @@ who only reserved the item, or unrelated accounts. The buyer's private Giving
 page keeps a record even if email delivery fails. Neither action changes a
 retailer order. To test the targeting queries with the same disposable database:
 `node scripts/test-gift-removal.mjs`.
+
+## Recurring gift list cleanup
+
+Wishlist gifts with every requested quantity marked purchased automatically
+leave active wishlists on Christmas Day or the day after the owner's birthday
+(Eastern time). Add an optional month/day under Account settings. Unpurchased,
+reserved, partially purchased, general and pick-list items remain. The job
+catches up on the first relevant list or Giving-page access after the date;
+purchases for next year's occasion are not cleared early. Purchasers keep their
+private Giving record, and cleanup itself sends no gift-removal email. February
+29 birthdays use February 28 in non-leap years. Run
+`node scripts/test-occasion-cleanup.mjs` with the disposable PGlite database.

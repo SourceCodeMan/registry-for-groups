@@ -51,6 +51,9 @@ try {
     const migration = await readFile(new URL("../drizzle/ops/gift_history.sql", import.meta.url), "utf8");
     await sql.unsafe(migration).simple();
     console.log("[migrate] gift history ready");
+    const occasions = await readFile(new URL("../drizzle/0007_occasion_cleanup.sql", import.meta.url), "utf8");
+    await sql.unsafe(occasions).simple();
+    console.log("[migrate] occasion cleanup ready");
   }
 } catch (e) {
   console.error("[migrate] failed", e);

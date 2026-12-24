@@ -65,6 +65,15 @@ export default async function PersonalListPage({
       </p>
 
       <ListRequestSummary items={items} />
+      {list.occasion === "birthday" && (
+        <p className="text-sm text-muted-foreground">
+          Purchased gifts clear the day after your birthday. Set your birthday in{" "}
+          <Link href="/app/account" className="underline">Account settings</Link>.
+        </p>
+      )}
+      {list.occasion === "christmas" && (
+        <p className="text-sm text-muted-foreground">Purchased Christmas gifts clear on December 25.</p>
+      )}
 
       <div className="flex flex-col gap-3">
         {items.length === 0 ? (
