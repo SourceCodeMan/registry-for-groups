@@ -74,9 +74,10 @@ export async function notifyBuyersOfRemovedList(
   listId: string,
   ownerId: string,
   itemTitles: ReadonlyMap<string, string>,
+  completedIds: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   await sendBuyerNotices(
-    () => db.execute<ListBuyerNotice>(removedListBuyersQuery(listId, ownerId)),
+    async () => (await db.execute<ListBuyerNotice>(removedListBuyersQuery(listId, ownerId))).filter((r) => !completedIds.has(r.itemId)),
     (r) => itemTitles.get(r.itemId) ?? r.itemTitle,
   );
 }

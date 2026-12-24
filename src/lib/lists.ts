@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { items, lists } from "@/db/schema";
+import { syncOccasionGifts } from "@/lib/occasion-cleanup";
 import { getMembership } from "@/lib/session";
 
 export type ListRow = typeof lists.$inferSelect;
@@ -62,11 +63,12 @@ export async function requireOwnedList(userId: string, listId: string) {
 
 /** Same guard, resolved from an item id. Returns { item, list }. */
 export async function requireOwnedItem(userId: string, itemId: string) {
+  await syncOccasionGifts(userId);
   const [row] = await db
     .select({ item: items, list: lists })
     .from(items)
     .innerJoin(lists, eq(items.listId, lists.id))
-    .where(eq(items.id, itemId))
+    .where(and(eq(items.id, itemId), isNull(items.occasionCompletedAt)))
     .limit(1);
   if (!row || row.list.ownerUserId !== userId) return null;
   if (row.list.organizationId === null) return row;
@@ -83,10 +85,11 @@ export async function requireOwnedItem(userId: string, itemId: string) {
 export async function getOwnedListWithItems(userId: string, listId: string) {
   const list = await requireOwnedList(userId, listId);
   if (!list) return null;
+  await syncOccasionGifts(userId);
   const rows = await db
     .select()
     .from(items)
-    .where(eq(items.listId, listId))
+    .where(and(eq(items.listId, listId), isNull(items.occasionCompletedAt)))
     .orderBy(asc(items.sortOrder), asc(items.createdAt));
   return { list, items: rows };
 }

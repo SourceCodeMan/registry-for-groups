@@ -79,11 +79,13 @@ export default async function GivingPage() {
                 )}
               </div>
               <div className="shrink-0">
-                <ClaimButtons
+                {c.occasionCompletedAt ? (
+                  <span className="text-sm text-muted-foreground">Occasion complete</span>
+                ) : <ClaimButtons
                   itemId={c.itemId}
                   claimState={c.state as ClaimState}
                   mine={c.state as "reserved" | "purchased"}
-                />
+                />}
               </div>
             </div>
           ))}

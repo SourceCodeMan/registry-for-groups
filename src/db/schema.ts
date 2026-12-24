@@ -86,6 +86,7 @@ export const items = pgTable(
     priority: integer("priority").notNull().default(0),
     quantity: integer("quantity").notNull().default(1),
     sortOrder: integer("sort_order").notNull().default(0),
+    occasionCompletedAt: timestamp("occasion_completed_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -94,6 +95,15 @@ export const items = pgTable(
   },
   (t) => [index("items_list_idx").on(t.listId)],
 );
+
+/** Private recurring birthday, separate from auth/session payloads. */
+export const birthdayProfiles = pgTable("birthday_profiles", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  month: integer("month").notNull(),
+  day: integer("day").notNull(),
+}, (t) => [check("birthday_profile_valid", sql`${t.month} between 1 and 12 and ${t.day} between 1 and
+  case ${t.month} when 2 then 29 when 4 then 30 when 6 then 30
+  when 9 then 30 when 11 then 30 else 31 end`)]);
 
 /**
  * The claim / purchase record — also the permanent **audit log** of who bought

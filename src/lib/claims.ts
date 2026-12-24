@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/db";
 import {
   claims,
@@ -9,6 +9,7 @@ import {
   organization,
   user as users,
 } from "@/db/schema";
+import { syncOccasionGifts } from "@/lib/occasion-cleanup";
 import { getMembership } from "@/lib/session";
 
 export type ClaimState = "unclaimed" | "reserved" | "purchased";
@@ -99,6 +100,7 @@ export async function getMemberListsForViewer(
   const ownerMembership = await getMembership(ownerUserId, organizationId);
   if (!ownerMembership) return null;
 
+  await syncOccasionGifts(viewerId);
   const [owner] = await db
     .select({ id: users.id, name: users.name })
     .from(users)
@@ -124,7 +126,7 @@ export async function getMemberListsForViewer(
     ? await db
         .select()
         .from(items)
-        .where(inArray(items.listId, listIds))
+        .where(and(inArray(items.listId, listIds), isNull(items.occasionCompletedAt)))
         .orderBy(asc(items.sortOrder), asc(items.createdAt))
     : [];
 
@@ -189,11 +191,12 @@ export async function getMemberListsForViewer(
  * that's why it failed).
  */
 export async function requireClaimableItem(viewerId: string, itemId: string) {
+  await syncOccasionGifts(viewerId);
   const [row] = await db
     .select({ item: items, list: lists })
     .from(items)
     .innerJoin(lists, eq(items.listId, lists.id))
-    .where(eq(items.id, itemId))
+    .where(and(eq(items.id, itemId), isNull(items.occasionCompletedAt)))
     .limit(1);
   if (!row) return null;
   if (row.list.ownerUserId === viewerId) return null;
@@ -217,11 +220,13 @@ export async function requireClaimableItem(viewerId: string, itemId: string) {
 
 /** The viewer's own claims across every group (the "Gifts I'm giving" view). */
 export async function getMyClaims(viewerId: string) {
+  await syncOccasionGifts(viewerId);
   return db
     .select({
       itemId: claims.itemId,
       state: claims.state,
       itemTitle: items.title,
+      occasionCompletedAt: items.occasionCompletedAt,
       priceCents: items.priceCents,
       url: items.url,
       listTitle: lists.title,
@@ -275,6 +280,7 @@ export async function getRequestedGiftsForViewer(
     .where(eq(member.userId, viewerId));
   const groupIds = memberships.map((m) => m.o);
   if (groupIds.length === 0) return [];
+  await syncOccasionGifts(viewerId);
 
   const rows = await db
     .select({
@@ -300,6 +306,7 @@ export async function getRequestedGiftsForViewer(
         inArray(lists.organizationId, groupIds),
         eq(lists.kind, "wishlist"),
         ne(lists.ownerUserId, viewerId),
+        isNull(items.occasionCompletedAt),
       ),
     )
     .orderBy(desc(items.createdAt))
