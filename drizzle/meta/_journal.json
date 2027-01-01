@@ -57,6 +57,13 @@
       "when": 1798101360000,
       "tag": "0007_occasion_cleanup",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798761600000,
+      "tag": "0008_lifecycle_emails",
+      "breakpoints": true
     }
   ]
 }
