@@ -54,6 +54,9 @@ try {
     const occasions = await readFile(new URL("../drizzle/0007_occasion_cleanup.sql", import.meta.url), "utf8");
     await sql.unsafe(occasions).simple();
     console.log("[migrate] occasion cleanup ready");
+    const lifecycle = await readFile(new URL("../drizzle/0008_lifecycle_emails.sql", import.meta.url), "utf8");
+    await sql.unsafe(lifecycle).simple();
+    console.log("[migrate] lifecycle email tables ready");
   }
 } catch (e) {
   console.error("[migrate] failed", e);

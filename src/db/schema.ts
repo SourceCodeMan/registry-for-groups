@@ -8,6 +8,7 @@ import {
   index,
   uniqueIndex,
   check,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 
 // Re-export the Better Auth tables (user/session/account/verification/
@@ -104,6 +105,23 @@ export const birthdayProfiles = pgTable("birthday_profiles", {
 }, (t) => [check("birthday_profile_valid", sql`${t.month} between 1 and 12 and ${t.day} between 1 and
   case ${t.month} when 2 then 29 when 4 then 30 when 6 then 30
   when 9 then 30 when 11 then 30 else 31 end`)]);
+
+/** People who opted out of lifecycle emails. Account emails still send. */
+export const emailUnsubscribes = pgTable("email_unsubscribes", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  unsubscribedAt: timestamp("unsubscribed_at").defaultNow().notNull(),
+});
+
+/**
+ * One row per lifecycle email sent. The (user, kind, period) key is claimed
+ * before sending so a retry or an overlapping cron run never double-sends.
+ */
+export const emailLog = pgTable("email_log", {
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  period: text("period").notNull(),
+  sentAt: timestamp("sent_at").defaultNow().notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.kind, t.period] })]);
 
 /**
  * The claim / purchase record — also the permanent **audit log** of who bought

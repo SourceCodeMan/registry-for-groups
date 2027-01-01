@@ -72,3 +72,35 @@ purchases for next year's occasion are not cleared early. Purchasers keep their
 private Giving record, and cleanup itself sends no gift-removal email. February
 29 birthdays use February 28 in non-leap years. Run
 `node scripts/test-occasion-cleanup.mjs` with the disposable PGlite database.
+
+## Lifecycle emails
+
+A daily Vercel Cron job (`vercel.json`, 9 AM Eastern) calls
+`/api/cron/lifecycle-emails`, which sends:
+
+- **Welcome nudge:** 3 to 10 days after signup, if the person has no wishlist or no birthday yet.
+- **Birthday reminder:** 14 to 21 days before the person's own birthday. It goes only to them, so birthdays stay private.
+- **Christmas reminder:** November 1 to 15.
+- **Thank-you:** December 27 to January 10, to people who had an account by Christmas, with an add-your-birthday prompt.
+
+Only verified accounts that haven't unsubscribed get them. `email_log` records
+one send per person, per email, per year, and the claim is made before sending,
+so reruns and overlapping runs never double-send. Each window is a range, so a
+missed run catches up the next day. A run sends at most 150 emails; the rest go
+the next day.
+
+Every email has an unsubscribe link (`/unsubscribe`, one click in mail apps via
+`List-Unsubscribe`) and the postal address from `EMAIL_POSTAL_ADDRESS`.
+Unsubscribing stops only these emails, not account emails.
+
+Nothing sends until `LIFECYCLE_EMAILS_ENABLED=true`, `CRON_SECRET` and
+`EMAIL_POSTAL_ADDRESS` are set in Vercel. Before turning it on, check who would
+get what today, and send yourself every template:
+
+```bash
+curl -H "Authorization: Bearer $CRON_SECRET" "https://registryforgroups.com/api/cron/lifecycle-emails?dryRun=1"
+curl -H "Authorization: Bearer $CRON_SECRET" "https://registryforgroups.com/api/cron/lifecycle-emails?samples=1"
+```
+
+The tables come from `drizzle/0008_lifecycle_emails.sql`, applied by the
+production build like 0007.

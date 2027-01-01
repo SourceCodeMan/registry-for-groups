@@ -7,6 +7,8 @@ type SendArgs = {
   html: string;
   text: string;
   idempotencyKey?: string;
+  /** Extra headers, e.g. List-Unsubscribe on lifecycle emails. */
+  headers?: Record<string, string>;
 };
 
 /** Public origin with no trailing slash, or null if unset. */
@@ -21,7 +23,7 @@ export function publicAppUrl(): string | null {
  * (local dev), it logs to the console instead so flows are testable without an
  * account. Throws on a real send failure so callers don't report success.
  */
-export async function sendEmail({ to, subject, html, text, idempotencyKey }: SendArgs) {
+export async function sendEmail({ to, subject, html, text, idempotencyKey, headers }: SendArgs) {
   const key = process.env.RESEND_API_KEY;
   const from =
     process.env.EMAIL_FROM ?? "Registry for Groups <onboarding@resend.dev>";
@@ -40,7 +42,7 @@ export async function sendEmail({ to, subject, html, text, idempotencyKey }: Sen
       "content-type": "application/json",
       ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
     },
-    body: JSON.stringify({ from, to, subject, html, text }),
+    body: JSON.stringify({ from, to, subject, html, text, ...(headers ? { headers } : {}) }),
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
@@ -53,7 +55,7 @@ export async function sendEmail({ to, subject, html, text, idempotencyKey }: Sen
 const BRAND = "#0a0a0a";
 
 /** Escape user-supplied text before it goes into email HTML. */
-function esc(s: string) {
+export function esc(s: string) {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -67,7 +69,14 @@ function normalize(s: string) {
   return s.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
-function shell(heading: string, body: string, cta?: { url: string; label: string }) {
+const DEFAULT_FOOTER = "If you didn’t expect this email, you can safely ignore it.";
+
+export function shell(
+  heading: string,
+  body: string,
+  cta?: { url: string; label: string },
+  footerHtml: string = DEFAULT_FOOTER,
+) {
   return `<!doctype html><html><body style="margin:0;background:#f6f6f6;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#0a0a0a">
   <div style="max-width:480px;margin:0 auto;padding:32px 20px">
     <div style="font-size:18px;font-weight:600;margin-bottom:24px">🎁 Registry for Groups</div>
@@ -80,7 +89,7 @@ function shell(heading: string, body: string, cta?: { url: string; label: string
           : ""
       }
     </div>
-    <div style="font-size:12px;color:#999;margin-top:20px">If you didn’t expect this email, you can safely ignore it.</div>
+    <div style="font-size:12px;color:#999;margin-top:20px">${footerHtml}</div>
   </div></body></html>`;
 }
 
